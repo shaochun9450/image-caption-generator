@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>朋友圈文案生成器 AI版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap');
+        body { font-family: 'Noto Sans SC', sans-serif; }
+        .fade-enter-active, .fade-leave-active { transition: opacity 0.5s ease; }
+        .fade-enter-from, .fade-leave-to { opacity: 0; }
+        .loader {
+            border: 3px solid #f3f3f3;
+            border-radius: 50%;
+            border-top: 3px solid #3b82f6;
+            width: 20px;
+            height: 20px;
+            -webkit-animation: spin 1s linear infinite; /* Safari */
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen text-gray-800">
+    <div id="app" class="max-w-2xl mx-auto p-4 sm:p-6">
+        
+        <!-- 头部 -->
+        <header class="text-center mb-8 pt-4">
+            <h1 class="text-3xl font-bold text-gray-900 mb-2">📸 朋友圈文案生成器</h1>
+            <p class="text-gray-500">上传照片，AI 帮你写出完美文案</p>
+        </header>
+
+        <!-- 设置区域 (可折叠) -->
+        <div class="bg-white rounded-xl shadow-sm border border-gray-100 mb-6 overflow-hidden">
+            <div @click="showSettings = !showSettings" class="p-4 bg-gray-50 cursor-pointer flex justify-between items-center select-none hover:bg-gray-100 transition">
+                <span class="font-medium text-gray-700"><i class="fas fa-cog mr-2"></i>API 设置 (首次使用请配置)</span>
+                <i :class="showSettings ? 'fa-chevron-up' : 'fa-chevron-down'" class="fas text-gray-400"></i>
+            </div>
+            <div v-show="showSettings" class="p-4 border-t border-gray-100">
+                <div class="mb-3">
+                    <label class="block text-sm font-medium text-gray-700 mb-1">API Key</label>
+                    <input type="password" v-model="apiKey" placeholder="sk-..." class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition">
+                    <p class="text-xs text-gray-400 mt-1">您的 Key 仅存储在本地浏览器中，不会发送给服务器。</p>
+                </div>
+                <div class="mb-3">
+                    <label class="block text-sm font-medium text-gray-700 mb-1">API Base URL (可选)</label>
+                    <input type="text" v-model="baseUrl" placeholder="https://api.openai.com/v1" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">模型名称</label>
+                    <input type="text" v-model="model" placeholder="gpt-4o" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition">
+                </div>
+            </div>
+        </div>
+
+        <!-- 主操作区 -->
+        <div class="bg-white rounded-xl shadow-lg border border-gray-100 p-6 mb-6">
+            
+            <!-- 图片上传 -->
+            <div class="mb-6">
+                <label class="block text-sm font-medium text-gray-700 mb-2">1. 上传图片</label>
+                <div 
+                    class="border-2 border-dashed border-gray-300 rounded-xl p-6 text-center cursor-pointer hover:bg-gray-50 hover:border-blue-400 transition relative"
+                    @click="triggerUpload"
+                    @dragover.prevent
+                    @drop.prevent="handleDrop"
+                >
+                    <input type="file" ref="fileInput" @change="handleFileChange" accept="image/*" class="hidden">
+                    
+                    <div v-if="!previewUrl" class="space-y-2">
+                        <i class="fas fa-cloud-upload-alt text-4xl text-gray-300"></i>
+                        <p class="text-gray-500">点击或拖拽图片到这里</p>
+                    </div>
+                    
+                    <div v-else class="relative group">
+                        <img :src="previewUrl" class="max-h-64 mx-auto rounded-lg shadow-sm object-contain">
+                        <div class="absolute inset-0 bg-black bg-opacity-40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition rounded-lg">
+                            <span class="text-white font-medium">点击更换图片</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 人设选择 -->
+            <div class="mb-6">
+                <label class="block text-sm font-medium text-gray-700 mb-2">2. 选择文案风格 / 人设</label>
+                <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    <button 
+                        v-for="p in personas" 
+                        :key="p.id"
+                        @click="selectedPersona = p.id"
+                        :class="selectedPersona === p.id ? 'bg-blue-50 border-blue-500 text-blue-700' : 'bg-white border-gray-200 text-gray-600 hover:border-blue-300'"
+                        class="p-3 border rounded-lg text-sm font-medium transition text-center flex flex-col items-center gap-1"
+                    >
+                        <span class="text-lg">{{ p.emoji }}</span>
+                        {{ p.name }}
+                    </button>
+                </div>
+            </div>
+
+            <!-- 额外要求 -->
+            <div class="mb-6">
+                <label class="block text-sm font-medium text-gray-700 mb-2">3. 额外要求 (可选)</label>
+                <input type="text" v-model="customPrompt" placeholder="例如：要带一点emoji，不要太长..." class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition">
+            </div>
+
+            <!-- 生成按钮 -->
+            <button 
+                @click="generateCaption" 
+                :disabled="!canGenerate || isLoading"
+                :class="(!canGenerate || isLoading) ? 'bg-gray-300 cursor-not-allowed' : 'bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 shadow-lg hover:shadow-xl'"
+                class="w-full py-3.5 px-4 rounded-xl text-white font-bold text-lg transition transform active:scale-95 flex justify-center items-center gap-2"
+            >
+                <span v-if="isLoading" class="loader"></span>
+                <span v-if="isLoading">正在观察图片并构思...</span>
+                <span v-else>✨ 生成朋友圈文案</span>
+            </button>
+            
+            <p v-if="!apiKey" class="text-center text-red-500 text-sm mt-3">
+                * 请先在上方设置中配置 API Key
+            </p>
+        </div>
+
+        <!-- 结果展示 -->
+        <transition name="fade">
+            <div v-if="result" class="bg-white rounded-xl shadow-lg border border-green-100 p-6 relative overflow-hidden">
+                <div class="absolute top-0 left-0 w-1 h-full bg-green-500"></div>
+                <div class="flex justify-between items-start mb-4">
+                    <h3 class="font-bold text-gray-800 text-lg">🎉 生成结果</h3>
+                    <button @click="copyResult" class="text-gray-400 hover:text-green-600 transition" title="复制文案">
+                        <i :class="copied ? 'fas fa-check' : 'far fa-copy'" class="text-xl"></i>
+                    </button>
+                </div>
+                <div class="prose prose-blue max-w-none text-gray-700 whitespace-pre-line bg-gray-50 p-4 rounded-lg border border-gray-100">
+                    {{ result }}
+                </div>
+                <div class="mt-4 flex justify-end">
+                     <button @click="copyResult" class="text-sm text-green-600 font-medium hover:text-green-700 transition flex items-center gap-1">
+                        <i :class="copied ? 'fas fa-check' : 'far fa-copy'"></i> {{ copied ? '已复制' : '复制文案' }}
+                    </button>
+                </div>
+            </div>
+        </transition>
+        
+        <!-- 错误提示 -->
+        <div v-if="error" class="mt-4 bg-red-50 text-red-700 p-4 rounded-lg border border-red-100 flex items-start gap-3">
+            <i class="fas fa-exclamation-circle mt-1"></i>
+            <div>
+                <p class="font-bold">出错了</p>
+                <p class="text-sm">{{ error }}</p>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        const { createApp, ref, computed, watch, onMounted } = Vue;
+
+        createApp({
+            setup() {
+                // 状态
+                const apiKey = ref('');
+                const baseUrl = ref('https://api.openai.com/v1');
+                const model = ref('gpt-4o');
+                const showSettings = ref(false);
+                
+                const fileInput = ref(null);
+                const previewUrl = ref(null);
+                const base64Image = ref(null);
+                
+                const selectedPersona = ref('lifestyle');
+                const customPrompt = ref('');
+                
+                const isLoading = ref(false);
+                const result = ref('');
+                const error = ref('');
+                const copied = ref(false);
+
+                // 人设配置
+                const personas = [
+                    { id: 'lifestyle', name: '热爱生活', emoji: '🌟', prompt: '你是一个热爱生活、积极向上的生活家。请为这张图片写一段朋友圈文案，语气轻松愉快，带有生活气息，适当使用emoji。' },
+                    { id: 'humor', name: '幽默搞怪', emoji: '🤪', prompt: '你是一个幽默风趣的段子手。请为这张图片写一段朋友圈文案，要好玩、有梗，让人看了会心一笑，可以适当自嘲。' },
+                    { id: 'emotional', name: '深情走心', emoji: '🍂', prompt: '你是一个情感细腻的诗人或作家。请为这张图片写一段朋友圈文案，文字优美，富有哲理，略带一点忧郁或深情的气质。' },
+                    { id: 'minimalist', name: '高冷极简', emoji: '❄️', prompt: '你是一个高冷、极简主义者。请为这张图片写一段朋友圈文案，字数要少，惜字如金，显得很有格调，不要用emoji。' },
+                    { id: 'work', name: '职场精英', emoji: '💼', prompt: '你是一个积极进取的职场精英。请为这张图片写一段朋友圈文案，展现专业、上进或对工作的思考，正能量满满。' },
+                    { id: 'travel', name: '旅行达人', emoji: '✈️', prompt: '你是一个环游世界的旅行达人。请为这张图片写一段朋友圈文案，展现风景的壮丽或旅行的感悟，让人心生向往。' },
+                ];
+
+                // 持久化设置
+                onMounted(() => {
+                    const savedKey = localStorage.getItem('img_caption_apikey');
+                    const savedBaseUrl = localStorage.getItem('img_caption_baseurl');
+                    if (savedKey) apiKey.value = savedKey;
+                    if (savedBaseUrl) baseUrl.value = savedBaseUrl;
+                    
+                    if (!savedKey) showSettings.value = true;
+                });
+
+                watch(apiKey, (newVal) => localStorage.setItem('img_caption_apikey', newVal));
+                watch(baseUrl, (newVal) => localStorage.setItem('img_caption_baseurl', newVal));
+
+                // 计算属性
+                const canGenerate = computed(() => {
+                    return apiKey.value && base64Image.value;
+                });
+
+                // 方法
+                const triggerUpload = () => fileInput.value.click();
+
+                const handleFileChange = (e) => {
+                    const file = e.target.files[0];
+                    processFile(file);
+                };
+
+                const handleDrop = (e) => {
+                    const file = e.dataTransfer.files[0];
+                    processFile(file);
+                };
+
+                const processFile = (file) => {
+                    if (!file || !file.type.startsWith('image/')) return;
+                    
+                    // 预览
+                    previewUrl.value = URL.createObjectURL(file);
+                    result.value = ''; // 清空上次结果
+                    error.value = '';
+                    
+                    // 转Base64
+                    const reader = new FileReader();
+                    reader.onload = (e) => {
+                        base64Image.value = e.target.result;
+                    };
+                    reader.readAsDataURL(file);
+                };
+
+                const generateCaption = async () => {
+                    if (!apiKey.value) {
+                        error.value = '请先配置 API Key';
+                        showSettings.value = true;
+                        return;
+                    }
+                    if (!base64Image.value) {
+                        error.value = '请先上传图片';
+                        return;
+                    }
+
+                    isLoading.value = true;
+                    error.value = '';
+                    result.value = '';
+
+                    try {
+                        const currentPersona = personas.find(p => p.id === selectedPersona.value);
+                        let systemPrompt = currentPersona.prompt;
+                        if (customPrompt.value) {
+                            systemPrompt += ` 额外要求：${customPrompt.value}`;
+                        }
+
+                        // 构建请求
+                        const response = await fetch(`${baseUrl.value.replace(/\/+$/, '')}/chat/completions`, {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Authorization': `Bearer ${apiKey.value}`
+                            },
+                            body: JSON.stringify({
+                                model: model.value,
+                                messages: [
+                                    {
+                                        role: "user",
+                                        content: [
+                                            { type: "text", text: systemPrompt },
+                                            {
+                                                type: "image_url",
+                                                image_url: {
+                                                    url: base64Image.value
+                                                }
+                                            }
+                                        ]
+                                    }
+                                ],
+                                max_tokens: 300
+                            })
+                        });
+
+                        const data = await response.json();
+
+                        if (!response.ok) {
+                            throw new Error(data.error?.message || '请求失败');
+                        }
+
+                        if (data.choices && data.choices.length > 0) {
+                            result.value = data.choices[0].message.content;
+                        } else {
+                            throw new Error('未返回有效内容');
+                        }
+
+                    } catch (err) {
+                        console.error(err);
+                        error.value = err.message || '生成失败，请检查 API Key 或网络连接';
+                    } finally {
+                        isLoading.value = false;
+                    }
+                };
+
+                const copyResult = () => {
+                    if (!result.value) return;
+                    navigator.clipboard.writeText(result.value).then(() => {
+                        copied.value = true;
+                        setTimeout(() => copied.value = false, 2000);
+                    });
+                };
+
+                return {
+                    apiKey, baseUrl, model, showSettings,
+                    fileInput, previewUrl, triggerUpload, handleFileChange, handleDrop,
+                    personas, selectedPersona, customPrompt,
+                    generateCaption, isLoading, canGenerate,
+                    result, error, copyResult, copied
+                };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
